@@ -37,11 +37,12 @@ public class KeycloakJwtAuthenticationConverter implements Converter<Jwt, Abstra
         if (realmAccess == null || realmAccess.isEmpty()) {
             return Set.of();
         }
-        Collection<String> roles = (Collection<String>) realmAccess.get("roles");
-        if (roles == null) {
+        if (!(realmAccess.get("roles") instanceof Collection<?> rawRoles)) {
             return Set.of();
         }
-        return roles.stream()
+        return rawRoles.stream()
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
                 .map(role -> new SimpleGrantedAuthority("ROLE_" + role.toUpperCase()))
                 .collect(Collectors.toSet());
     }

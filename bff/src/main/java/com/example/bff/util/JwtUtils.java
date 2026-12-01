@@ -79,7 +79,7 @@ public class JwtUtils {
         try {
             PrivateKey privateKey;
             if (signingKey == null || signingKey.isBlank()) {
-                if (env.acceptsProfiles(Profiles.of("prod"))) {
+                if (env.acceptsProfiles(Profiles.of("prod", "production"))) {
                     throw new IllegalStateException(
                             "BFF_JWT_SIGNING_KEY is not set. The 'prod' profile requires a "
                                     + "configured RSA private key for signing BFF_SESSION JWTs; "

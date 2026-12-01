@@ -48,8 +48,8 @@
         </root>
     </springProfile>
 
-    <!-- JSON profile: structured logging for containers -->
-    <springProfile name="json">
+    <!-- JSON / Production profile: structured logging for containers -->
+    <springProfile name="json | prod | production">
         <root level="INFO">
             <appender-ref ref="JSON_CONSOLE"/>
         </root>
@@ -71,5 +71,10 @@
     <logger name="reactor" level="WARN"/>
 
     <!-- Application logging -->
-    <logger name="com.example" level="DEBUG"/>
+    <springProfile name="default | dev">
+        <logger name="com.example" level="DEBUG"/>
+    </springProfile>
+    <springProfile name="!(default | dev)">
+        <logger name="com.example" level="INFO"/>
+    </springProfile>
 </configuration>

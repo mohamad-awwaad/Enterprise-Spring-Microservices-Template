@@ -7,8 +7,8 @@ import com.example.bff.config.TestConfig;
 import com.example.bff.service.SessionRedisService;
 import com.example.bff.session.BffSession;
 import com.example.bff.util.JwtUtils;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -294,7 +294,7 @@ class KeycloakIntegrationTest {
                 // that isn't valid JSON, rather than silently echoing garbage back.
                 JsonNode ignored = OBJECT_MAPPER.readTree(body);
                 assertThat(ignored).isNotNull();
-            } catch (IOException e) {
+            } catch (RuntimeException e) {
                 throw new IllegalStateException("Expected JSON body", e);
             }
             return new MockResponse()

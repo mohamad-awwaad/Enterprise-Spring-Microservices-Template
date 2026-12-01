@@ -33,7 +33,7 @@ public final class KeycloakTestContainer extends GenericContainer<KeycloakTestCo
 
     private static final Logger log = LoggerFactory.getLogger(KeycloakTestContainer.class);
 
-    private static final String IMAGE = "quay.io/keycloak/keycloak:26.7.4";
+    private static final String IMAGE = "quay.io/keycloak/keycloak:26.8.2";
     private static final int KEYCLOAK_PORT = 8080;
     private static final String REALM = "my-realm";
     private static final String REALM_EXPORT_RELATIVE_PATH = "keycloak/realm-config/realm-export.json";

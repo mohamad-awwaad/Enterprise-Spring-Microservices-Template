@@ -23,7 +23,7 @@ build:
 
 frontend:
   stage: build
-  image: node:24
+  image: node:26
   cache:
     key: npm-cache
     paths:
@@ -45,7 +45,7 @@ frontend:
 # `docker compose --profile apps up`.
 frontend-e2e:
   stage: test
-  image: mcr.microsoft.com/playwright:v1.63.0-noble
+  image: mcr.microsoft.com/playwright:v1.65.1-noble
   needs: ["frontend"]
   when: manual
   allow_failure: true
@@ -70,7 +70,7 @@ test:
   stage: test
   image: maven:3.9-eclipse-temurin-25
   services:
-    - docker:27-dind
+    - docker:29-dind
   variables:
     DOCKER_HOST: "tcp://docker:2375"
     DOCKER_TLS_CERTDIR: ""
@@ -110,9 +110,9 @@ security:
 
 docker-build:
   stage: package
-  image: docker:27
+  image: docker:29
   services:
-    - docker:27-dind
+    - docker:29-dind
   variables:
     DOCKER_HOST: "tcp://docker:2375"
     DOCKER_TLS_CERTDIR: ""

@@ -90,6 +90,7 @@ public class ProfileService {
                     .email(dto.email())
                     .gender(dto.gender())
                     .age(dto.age())
+                    .enabled(true)
                     .build();
 
             UserProfileEntity saved = userProfileRepository.save(profile);

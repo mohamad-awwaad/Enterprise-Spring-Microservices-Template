@@ -128,7 +128,7 @@ export class ConfirmComponent implements OnInit {
       this.success.set(true);
     } catch (error: any) {
       this.errorMessage.set(
-        error?.error?.message || 'Failed to confirm email. The link may have expired.'
+        error?.error?.detail || error?.error?.message || 'Failed to confirm email. The link may have expired.'
       );
     } finally {
       this.loading.set(false);

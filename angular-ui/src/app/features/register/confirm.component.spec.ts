@@ -62,7 +62,7 @@ describe('ConfirmComponent', () => {
       req => req.url === `${environment.bffUrl}/public/profile/confirm`
     );
     req.flush(
-      { message: 'The link may have expired.' },
+      { title: 'Bad Request', detail: 'The link may have expired.' },
       { status: 400, statusText: 'Bad Request' }
     );
 

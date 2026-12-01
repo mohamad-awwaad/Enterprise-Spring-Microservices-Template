@@ -34,7 +34,7 @@ class ProfileIntegrationTest {
 
         @Container
         @ServiceConnection
-        static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
+        static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
 
         // Shared singleton (see KeycloakTestContainer's Javadoc) - started here instead of relying
         // on @Container/@Testcontainers so it is not restarted per test class.

@@ -102,7 +102,7 @@ services:
       - sec-network
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.7.4
+    image: quay.io/keycloak/keycloak:26.8.2
     container_name: keycloak
     command: start-dev --import-realm
     environment:
@@ -154,7 +154,7 @@ services:
       - sec-network
 
   prometheus:
-    image: prom/prometheus:v3.14.0
+    image: prom/prometheus:v3.16.0
     container_name: prometheus
     ports:
       - "9090:9090"
@@ -177,7 +177,7 @@ services:
       - sec-network
 
   loki:
-    image: grafana/loki:3.7.8
+    image: grafana/loki:3.7.11
     container_name: loki
     ports:
       - "3100:3100"
@@ -187,7 +187,7 @@ services:
       - sec-network
 
   grafana:
-    image: grafana/grafana:13.2.2
+    image: grafana/grafana:13.3.2
     container_name: grafana
     ports:
       - "3000:3000"

@@ -45,6 +45,7 @@ describe('RegisterComponent', () => {
     const req = httpMock.expectOne(`${environment.bffUrl}/public/profile/register`);
     expect(req.request.method).toBe('POST');
     expect(req.request.body.email).toBe('new.user@example.com');
+    expect(req.request.body.mobileNumber).toBeUndefined();
     req.flush({ message: 'ok', email: 'new.user@example.com' });
 
     await registerPromise;
@@ -69,7 +70,7 @@ describe('RegisterComponent', () => {
 
     const req = httpMock.expectOne(`${environment.bffUrl}/public/profile/register`);
     req.flush(
-      { message: 'Email already registered' },
+      { title: 'Conflict', detail: 'Email already registered' },
       { status: 409, statusText: 'Conflict' }
     );
 

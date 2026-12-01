@@ -10,7 +10,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
-@RequestMapping("/api/profile/admin")
+@RequestMapping("/api/admin")
 @RequiredArgsConstructor
 public class AdminProfileController {
 

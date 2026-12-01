@@ -45,7 +45,7 @@ class RegistrationIntegrationTest {
 
         @Container
         @ServiceConnection
-        static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:16");
+        static PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:18-alpine");
 
         // The resource-server auto-configuration resolves the JWT issuer's OIDC discovery
         // document eagerly at context startup (JwtDecoders.fromIssuerLocation), so a reachable

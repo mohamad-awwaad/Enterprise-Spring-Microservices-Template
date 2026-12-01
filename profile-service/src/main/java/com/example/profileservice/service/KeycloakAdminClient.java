@@ -55,7 +55,7 @@ public class KeycloakAdminClient {
 
     public void deleteUser(String userId, String bearerToken) {
         restClient.delete()
-                .uri(adminServiceUrl + "/users/" + userId)
+                .uri(adminServiceUrl + "/users/{userId}", userId)
                 .header(HttpHeaders.AUTHORIZATION, bearerToken)
                 .retrieve()
                 .toBodilessEntity();

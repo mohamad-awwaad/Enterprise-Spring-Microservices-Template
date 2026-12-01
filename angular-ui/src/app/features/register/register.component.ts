@@ -203,11 +203,15 @@ export class RegisterComponent {
   async register(): Promise<void> {
     this.submitting.set(true);
     try {
-      const response = await this.registerService.register(this.formData);
+      const payload: RegisterRequest = {
+        ...this.formData,
+        mobileNumber: this.formData.mobileNumber?.trim() || undefined
+      };
+      const response = await this.registerService.register(payload);
       this.registeredEmail.set(response.email);
       this.success.set(true);
     } catch (error: any) {
-      const message = error?.error?.message || 'Registration failed. Please try again.';
+      const message = error?.error?.detail || error?.error?.message || 'Registration failed. Please try again.';
       this.snackBar.open(message, 'Dismiss', { duration: 5000 });
     } finally {
       this.submitting.set(false);

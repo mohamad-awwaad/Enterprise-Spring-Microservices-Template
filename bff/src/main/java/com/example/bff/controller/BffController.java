@@ -33,12 +33,17 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.HttpServerErrorException;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.servlet.HandlerMapping;
+import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
+import org.springframework.util.AntPathMatcher;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -65,6 +70,9 @@ import java.util.UUID;
 @RequestMapping("/bff")
 @Slf4j
 public class BffController {
+
+    private static final AntPathMatcher PATH_MATCHER = new AntPathMatcher();
+    private static final Set<String> ALLOWED_PUBLIC_SERVICES = Set.of("profile", "orders");
 
     private final OAuth2AuthorizedClientService clientService;
     private final SessionRedisService sessionService;
@@ -312,13 +320,19 @@ public class BffController {
 
         String accessToken = session.accessToken();
 
-        // Extract the path after "/bff/api"
+        // Extract and validate the path after "/bff/api"
         // Example: /bff/api/profile -> /profile, /bff/api/profile/foo -> /profile/foo
-        String requestUri = request.getRequestURI();
-        String path = requestUri.substring(requestUri.indexOf("/api") + 4); // Strip "/api"
+        String path = extractRemainingPath(request, "/bff/api");
+        if (path == null || path.isEmpty() || hasUnsafePathSegments(path)) {
+            return buildProblemResponse(HttpStatus.BAD_REQUEST, "Bad Request", "Invalid proxy path");
+        }
 
-        String queryString = request.getQueryString();
-        URI targetUri = URI.create(gatewayUrl + path + (queryString != null ? "?" + queryString : ""));
+        URI targetUri;
+        try {
+            targetUri = buildGatewayUri(path, request.getQueryString());
+        } catch (IllegalArgumentException e) {
+            return buildProblemResponse(HttpStatus.BAD_REQUEST, "Bad Request", "Invalid request URI or query string");
+        }
 
         log.debug("Proxying request to: {}", targetUri);
 
@@ -340,16 +354,25 @@ public class BffController {
             @PathVariable String service,
             @RequestBody(required = false) byte[] body) {
 
-        // Extract the path after "/bff/public/{service}"
-        String requestUri = request.getRequestURI();
-        String prefix = "/bff/public/" + service;
-        String remainingPath = requestUri.substring(requestUri.indexOf(prefix) + prefix.length());
+        if (!ALLOWED_PUBLIC_SERVICES.contains(service)) {
+            return buildProblemResponse(HttpStatus.NOT_FOUND, "Not Found", "Unknown public service");
+        }
+
+        // Extract and validate the path after "/bff/public/{service}"
+        String remainingPath = extractRemainingPath(request, "/bff/public/" + service);
+        if (remainingPath == null || hasUnsafePathSegments(remainingPath)) {
+            return buildProblemResponse(HttpStatus.BAD_REQUEST, "Bad Request", "Invalid proxy path");
+        }
 
         // Transform: /bff/public/profile/register → /profile/public/register
         String targetPath = "/" + service + "/public" + remainingPath;
 
-        String queryString = request.getQueryString();
-        URI targetUri = URI.create(gatewayUrl + targetPath + (queryString != null ? "?" + queryString : ""));
+        URI targetUri;
+        try {
+            targetUri = buildGatewayUri(targetPath, request.getQueryString());
+        } catch (IllegalArgumentException e) {
+            return buildProblemResponse(HttpStatus.BAD_REQUEST, "Bad Request", "Invalid request URI or query string");
+        }
 
         log.debug("Proxying public request to: {}", targetUri);
 
@@ -379,8 +402,11 @@ public class BffController {
             return gatewayCircuitBreaker.executeSupplier(() -> callGateway(request, targetUri, body, bearerToken));
         } catch (HttpClientErrorException | HttpServerErrorException e) {
             log.error("Proxy request failed. Target: {}, Status: {}, Body: {}", targetUri, e.getStatusCode(), e.getResponseBodyAsString());
-            return ResponseEntity.status(e.getStatusCode())
-                    .body(e.getResponseBodyAsByteArray());
+            ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.status(e.getStatusCode());
+            if (e.getResponseHeaders() != null) {
+                responseBuilder.headers(stripHopByHopHeaders(e.getResponseHeaders()));
+            }
+            return responseBuilder.body(e.getResponseBodyAsByteArray());
         } catch (CallNotPermittedException e) {
             // Circuit is OPEN: the gateway has been failing repeatedly, so fail fast instead
             // of piling on more timeouts against an already-struggling downstream.
@@ -450,12 +476,55 @@ public class BffController {
         return headers;
     }
 
+    private static String extractRemainingPath(HttpServletRequest request, String fallbackPrefix) {
+        Object pathAttr = request.getAttribute(HandlerMapping.PATH_WITHIN_HANDLER_MAPPING_ATTRIBUTE);
+        Object patternAttr = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        if (pathAttr instanceof String path && patternAttr instanceof String pattern) {
+            String remainder = PATH_MATCHER.extractPathWithinPattern(pattern, path);
+            return remainder.isEmpty() ? "" : "/" + remainder;
+        }
+        String rawUri = request.getRequestURI();
+        if (rawUri != null && rawUri.startsWith(fallbackPrefix)) {
+            return rawUri.substring(fallbackPrefix.length());
+        }
+        return null;
+    }
+
+    private static boolean hasUnsafePathSegments(String path) {
+        String decoded = UriUtils.decode(path, StandardCharsets.UTF_8);
+        if (decoded.contains("\\")) {
+            return true;
+        }
+        for (String segment : decoded.split("/")) {
+            if ("..".equals(segment) || ".".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private URI buildGatewayUri(String targetPath, String queryString) {
+        String encodedPathUri = UriComponentsBuilder.fromUriString(gatewayUrl)
+                .path(targetPath)
+                .build()
+                .encode()
+                .toUriString();
+        return URI.create(encodedPathUri + (queryString != null && !queryString.isEmpty() ? "?" + queryString : ""));
+    }
+
+    private static ResponseEntity<ProblemDetail> buildProblemResponse(HttpStatus status, String title, String detail) {
+        ProblemDetail problemDetail = ProblemDetail.forStatus(status);
+        problemDetail.setTitle(title);
+        problemDetail.setDetail(detail);
+        return ResponseEntity.status(status).body(problemDetail);
+    }
+
     /**
      * Builds an error response with descriptive details in non-production environments.
      * In production, returns a generic 401 response to avoid leaking internal details.
      */
     private ResponseEntity<?> buildErrorResponse(int status, String errorCode, String message) {
-        if (env.acceptsProfiles(Profiles.of("prod"))) {
+        if (env.acceptsProfiles(Profiles.of("prod", "production"))) {
             return ResponseEntity.status(status).build();
         }
         return ResponseEntity.status(status)

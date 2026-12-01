@@ -3,7 +3,7 @@
 # ==============================================================================
 # Builder
 # ==============================================================================
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /build
 
 COPY package.json package-lock.json .npmrc* ./

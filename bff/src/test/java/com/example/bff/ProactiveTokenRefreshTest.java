@@ -29,6 +29,7 @@ import org.springframework.web.client.RestClient;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -277,7 +278,8 @@ class ProactiveTokenRefreshTest {
         // what it left behind.
         when(sessionService.load(jti)).thenReturn(staleSession).thenReturn(refreshedSession);
 
-        assertTrue(refreshLockService.tryAcquire(jti), "test setup: acquiring the lock as the simulated other node");
+        Optional<String> lockToken = refreshLockService.tryAcquire(jti);
+        assertTrue(lockToken.isPresent(), "test setup: acquiring the lock as the simulated other node");
 
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.setRequestURI("/bff/api/orders");
@@ -301,8 +303,12 @@ class ProactiveTokenRefreshTest {
             assertFalse(future.isDone(), "request should still be waiting on the held lock");
             assertEquals(0, mockWebServer.getRequestCount());
 
+            // Wrong owner token must NOT release another node's lock
+            refreshLockService.release(jti, "wrong-owner-token");
+            assertFalse(refreshLockService.tryAcquire(jti).isPresent(), "lock should still be held");
+
             // The "other node" finishes its refresh and releases the lock.
-            refreshLockService.release(jti);
+            refreshLockService.release(jti, lockToken.get());
 
             future.get(5, TimeUnit.SECONDS);
         } finally {

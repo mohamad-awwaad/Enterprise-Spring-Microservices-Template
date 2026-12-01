@@ -18,10 +18,8 @@ import org.springframework.security.web.csrf.CsrfFilter;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.web.util.matcher.RequestHeaderRequestMatcher;
-import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.http.HttpStatus;
 
-import java.util.LinkedHashMap;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -138,48 +136,25 @@ public class SecurityConfig {
      * Matching order (first match wins):
      * <ol>
      *   <li>X-Requested-With: XMLHttpRequest header → 401 (standard AJAX marker)</li>
-     *   <li>Accept: application/json header → 401 (API request)</li>
-     *   <li>/bff/user endpoint specifically → 401 (auth check endpoint)</li>
+     *   <li>Accept header containing application/json → 401 (API/XHR request)</li>
      *   <li>Everything else → Redirect to OAuth2 login (browser navigation)</li>
      * </ol>
      */
-    /*
-     * Suppressed deprecation: The LinkedHashMap constructor for DelegatingAuthenticationEntryPoint
-     * is deprecated in favor of a new constructor using RequestMatcherEntry. However, that class
-     * is not yet available in the current Spring Security version. This suppression can be removed
-     * once Spring Security provides the new API and we migrate to it.
-     */
-    @SuppressWarnings("deprecation")
     private AuthenticationEntryPoint authenticationEntryPoint() {
-        LinkedHashMap<RequestMatcher, AuthenticationEntryPoint> entryPoints = new LinkedHashMap<>();
-
-        // Return 401 for requests with X-Requested-With header (AJAX)
-        entryPoints.put(
-            new RequestHeaderRequestMatcher("X-Requested-With", "XMLHttpRequest"),
-            new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)
-        );
-
-        // Return 401 for requests expecting JSON
-        entryPoints.put(
-            new RequestHeaderRequestMatcher("Accept", "application/json"),
-            new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)
-        );
-
-        // Return 401 for /bff/user endpoint when it's an API call (not browser navigation)
-        // This allows Angular to check auth state via fetch() while still supporting
-        // direct browser navigation to /bff/user (which should redirect to login)
-        entryPoints.put(
-            request -> request.getRequestURI().equals("/bff/user")
-                && request.getHeader("Accept") != null
-                && request.getHeader("Accept").contains("application/json"),
-            new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)
-        );
-
-        DelegatingAuthenticationEntryPoint entryPoint = new DelegatingAuthenticationEntryPoint(entryPoints);
-        // Default: redirect to OAuth2 login for browser navigation
-        entryPoint.setDefaultEntryPoint(new LoginUrlAuthenticationEntryPoint("/oauth2/authorization/keycloak"));
-
-        return entryPoint;
+        return DelegatingAuthenticationEntryPoint.builder()
+            .addEntryPointFor(
+                new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),
+                new RequestHeaderRequestMatcher("X-Requested-With", "XMLHttpRequest")
+            )
+            .addEntryPointFor(
+                new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED),
+                request -> {
+                    String accept = request.getHeader("Accept");
+                    return accept != null && accept.contains("application/json");
+                }
+            )
+            .defaultEntryPoint(new LoginUrlAuthenticationEntryPoint("/oauth2/authorization/keycloak"))
+            .build();
     }
 
     @Bean

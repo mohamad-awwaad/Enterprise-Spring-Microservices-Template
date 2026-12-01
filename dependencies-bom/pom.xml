@@ -11,14 +11,14 @@
     <description>Bill of Materials for centralized dependency version management</description>
 
     <properties>
-        <spring-cloud.version>2025.1.3</spring-cloud.version>
-        <springdoc.version>3.1.1</springdoc.version>
-        <keycloak-admin-client.version>26.0.12</keycloak-admin-client.version>
-        <nimbus-jose-jwt.version>10.10</nimbus-jose-jwt.version>
+        <spring-cloud.version>2026.0.0</spring-cloud.version>
+        <springdoc.version>3.2.1</springdoc.version>
+        <keycloak-admin-client.version>26.0.13</keycloak-admin-client.version>
+        <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
         <resilience4j.version>2.4.0</resilience4j.version>
         <logstash-logback-encoder.version>9.0</logstash-logback-encoder.version>
         <loki-logback-appender.version>2.1.0</loki-logback-appender.version>
-        <commons-io.version>2.20.0</commons-io.version>
+        <commons-io.version>2.22.0</commons-io.version>
     </properties>
 
     <dependencyManagement>

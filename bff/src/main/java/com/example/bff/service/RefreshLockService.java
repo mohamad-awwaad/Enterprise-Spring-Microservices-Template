@@ -3,13 +3,17 @@ package com.example.bff.service;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Per-session (per-{@code jti}) refresh lock, backed by a single Redis key with an expiry
- * ({@code SET bff:session:<jti>:refresh-lock NX PX ...}).
+ * ({@code SET bff:session:<jti>:refresh-lock <owner-token> NX PX ...}).
  * <p>
  * {@link com.example.bff.filter.TokenRefreshFilter} uses this to make sure only one request -
  * across every BFF instance, not just this JVM - actually calls Keycloak's token endpoint to
@@ -19,9 +23,8 @@ import java.time.Duration;
  * expiring session would otherwise have their second request rejected with {@code invalid_grant}
  * (and, worse, could otherwise race to store stale tokens over fresh ones).
  * <p>
- * The lock key is separate from the session's own {@code bff:session:<jti>} key (it carries no
- * session data, just a marker) and expires on its own after {@link #LOCK_TTL} even if the holder
- * crashes mid-refresh, so a dead node can never wedge a session's refresh forever.
+ * Each lock acquisition uses a unique random owner token and releases via an atomic compare-and-delete
+ * Lua script so a slow holder whose TTL expired never accidentally deletes another node's lock.
  */
 @Service
 @RequiredArgsConstructor
@@ -31,8 +34,9 @@ public class RefreshLockService {
     private static final String LOCK_KEY_PREFIX = "bff:session:";
     private static final String LOCK_KEY_SUFFIX = ":refresh-lock";
 
-    /** Marker value written to the lock key; its content is never read back, only its presence. */
-    private static final String LOCK_VALUE = "1";
+    private static final DefaultRedisScript<Long> RELEASE_SCRIPT = new DefaultRedisScript<>(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            Long.class);
 
     /**
      * Safety-net expiry: long enough to cover a real (slow) Keycloak round trip, short enough
@@ -51,18 +55,22 @@ public class RefreshLockService {
     /**
      * Attempts to become the single holder of the refresh lock for {@code jti}.
      *
-     * @return {@code true} if this call acquired the lock (caller must refresh, then
-     *         {@link #release(String)}); {@code false} if someone else already holds it.
+     * @return the unique owner token if this call acquired the lock (caller must refresh, then
+     *         pass it to {@link #release(String, String)}); {@link Optional#empty()} if another holder owns it.
      */
-    public boolean tryAcquire(String jti) {
+    public Optional<String> tryAcquire(String jti) {
+        String ownerToken = UUID.randomUUID().toString();
         Boolean acquired = stringRedisTemplate.opsForValue()
-                .setIfAbsent(lockKey(jti), LOCK_VALUE, LOCK_TTL);
-        return Boolean.TRUE.equals(acquired);
+                .setIfAbsent(lockKey(jti), ownerToken, LOCK_TTL);
+        return Boolean.TRUE.equals(acquired) ? Optional.of(ownerToken) : Optional.empty();
     }
 
-    /** Releases the lock. Only the holder (the caller whose {@link #tryAcquire} returned true) should call this. */
-    public void release(String jti) {
-        stringRedisTemplate.delete(lockKey(jti));
+    /** Releases the lock only if the stored value still matches {@code ownerToken}. */
+    public void release(String jti, String ownerToken) {
+        if (ownerToken == null) {
+            return;
+        }
+        stringRedisTemplate.execute(RELEASE_SCRIPT, List.of(lockKey(jti)), ownerToken);
     }
 
     /**

@@ -11,7 +11,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
@@ -26,6 +28,8 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 
 /**
  * <p><strong>Proactive Token Refresh Filter</strong></p>
@@ -123,49 +127,62 @@ public class TokenRefreshFilter extends OncePerRequestFilter {
             return;
         }
 
-        // 3. Load BFF Session from Redis
-        BffSession session = sessionService.load(jti);
-        if (session == null || session.refreshToken() == null) {
-            filterChain.doFilter(request, response);
-            return;
-        }
+        // 3. Load BFF Session from Redis and proactively refresh if near expiry
+        try {
+            BffSession session = sessionService.load(jti);
+            if (session == null || session.refreshToken() == null) {
+                filterChain.doFilter(request, response);
+                return;
+            }
 
-        // 4. Check for Proactive Refresh Condition
-        Instant accessTokenExpiresAt = session.accessTokenExpiresAt();
-        if (accessTokenExpiresAt != null) {
-            long secondsRemaining = accessTokenExpiresAt.getEpochSecond() - Instant.now().getEpochSecond();
+            // 4. Check for Proactive Refresh Condition
+            Instant accessTokenExpiresAt = session.accessTokenExpiresAt();
+            if (accessTokenExpiresAt != null) {
+                long secondsRemaining = accessTokenExpiresAt.getEpochSecond() - Instant.now().getEpochSecond();
 
-            if (secondsRemaining < refreshBufferSeconds) {
-                // 5. Race-safe refresh: only one request (across every BFF instance) may ever
-                // actually call Keycloak's token endpoint for a given jti at a time. This
-                // matters once refresh token rotation is enabled in the realm - a refresh token
-                // can only be redeemed once, so two concurrent requests refreshing the same
-                // session would otherwise have the loser's call rejected with invalid_grant.
-                if (refreshLockService.tryAcquire(jti)) {
-                    try {
-                        refreshTokens(session, jti);
-                    } catch (HttpClientErrorException e) {
-                        handleRefreshRejected(session, jti, e);
-                    } catch (Exception e) {
-                        log.error("Proactive Token Refresh failed: {}", e.getMessage());
-                        // We continue the chain; the downstream service will likely return 401 if it's truly expired.
-                    } finally {
-                        refreshLockService.release(jti);
-                    }
-                } else {
-                    // Another request (possibly on another instance) is already refreshing this
-                    // session. Wait briefly for it to finish instead of racing it, then reload
-                    // the session so we pick up whatever it left behind: fresh tokens if the
-                    // refresh succeeded, or nothing if it failed and deleted the session (in
-                    // which case the proxy below behaves exactly as it does today for a missing
-                    // session - 401).
-                    log.debug("Token refresh already in progress for jti={}; waiting for it to finish", jti);
-                    refreshLockService.waitForRelease(jti);
-                    if (sessionService.load(jti) == null) {
-                        log.warn("Session jti={} is gone after waiting for a concurrent refresh (it likely failed)", jti);
+                if (secondsRemaining < refreshBufferSeconds) {
+                    // 5. Race-safe refresh: only one request (across every BFF instance) may ever
+                    // actually call Keycloak's token endpoint for a given jti at a time. This
+                    // matters once refresh token rotation is enabled in the realm - a refresh token
+                    // can only be redeemed once, so two concurrent requests refreshing the same
+                    // session would otherwise have the loser's call rejected with invalid_grant.
+                    Optional<String> lockToken = refreshLockService.tryAcquire(jti);
+                    if (lockToken.isPresent()) {
+                        try {
+                            refreshTokens(session, jti);
+                        } catch (HttpClientErrorException e) {
+                            handleRefreshRejected(session, jti, e);
+                        } catch (Exception e) {
+                            log.error("Proactive Token Refresh failed: {}", e.getMessage());
+                            // We continue the chain; the downstream service will likely return 401 if it's truly expired.
+                        } finally {
+                            try {
+                                refreshLockService.release(jti, lockToken.get());
+                            } catch (DataAccessException releaseEx) {
+                                log.warn("Failed to release refresh lock for jti={}: {}", jti, releaseEx.getMessage());
+                            }
+                        }
+                    } else {
+                        // Another request (possibly on another instance) is already refreshing this
+                        // session. Wait briefly for it to finish instead of racing it, then reload
+                        // the session so we pick up whatever it left behind: fresh tokens if the
+                        // refresh succeeded, or nothing if it failed and deleted the session (in
+                        // which case the proxy below behaves exactly as it does today for a missing
+                        // session - 401).
+                        log.debug("Token refresh already in progress for jti={}; waiting for it to finish", jti);
+                        refreshLockService.waitForRelease(jti);
+                        if (sessionService.load(jti) == null) {
+                            log.warn("Session jti={} is gone after waiting for a concurrent refresh (it likely failed)", jti);
+                        }
                     }
                 }
             }
+        } catch (DataAccessException e) {
+            log.error("Redis error during proactive token refresh check for jti={}: {}", jti, e.getMessage());
+            response.setStatus(HttpStatus.SERVICE_UNAVAILABLE.value());
+            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+            response.getWriter().write("{\"title\":\"Service Unavailable\",\"status\":503,\"detail\":\"Session store is temporarily unavailable\"}");
+            return;
         }
 
         filterChain.doFilter(request, response);
@@ -185,7 +202,7 @@ public class TokenRefreshFilter extends OncePerRequestFilter {
      */
     private void handleRefreshRejected(BffSession attemptedSession, String jti, HttpClientErrorException e) {
         BffSession current = sessionService.load(jti);
-        if (current != null && !current.refreshToken().equals(attemptedSession.refreshToken())) {
+        if (current != null && !Objects.equals(current.refreshToken(), attemptedSession.refreshToken())) {
             log.info("Refresh token for jti={} was already rotated by another node; keeping its newer session", jti);
             return;
         }
@@ -217,10 +234,9 @@ public class TokenRefreshFilter extends OncePerRequestFilter {
                 .retrieve()
                 .body(Map.class);
 
-        if (tokenResponse != null) {
-            String newAccessTokenValue = (String) tokenResponse.get("access_token");
-            String newRefreshTokenValue = (String) tokenResponse.get("refresh_token");
-            Integer expiresIn = (Integer) tokenResponse.get("expires_in");
+        if (tokenResponse != null && tokenResponse.get("access_token") instanceof String newAccessTokenValue) {
+            String newRefreshTokenValue = tokenResponse.get("refresh_token") instanceof String rt ? rt : null;
+            long expiresIn = tokenResponse.get("expires_in") instanceof Number n ? n.longValue() : 60L;
 
             Instant newExpiresAt = Instant.now().plusSeconds(expiresIn);
 
